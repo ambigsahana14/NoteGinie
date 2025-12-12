@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NoteGenie - AI Workspace</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
+</head>
+<body>
+
+    <div class="notion-sidebar">
+        <div class="sidebar-header">
+            <div class="sidebar-logo">
+                🧠 NoteGenie
+            </div>
+            {% if user %}
+                <div class="user-info">
+                    <div class="user-name">{{ user.username }}</div>
+                    <div class="user-email">{{ user.email }}</div>
+                </div>
+            {% endif %}
+        </div>
+        <div class="sidebar-nav">
+            <div class="sidebar-section">
+                <h3>Recent Pages</h3>
+                {% for page in pages %}
+                    <button class="sidebar-item" onclick="loadPage('{{ page.page_id }}')">
+                        <span class="icon">📄</span>
+                        {{ page.title }}
+                    </button>
+                {% endfor %}
+                <button class="sidebar-item" onclick="createNewPage()">
+                    <span class="icon">➕</span>
+                    Add New Page
+                </button>
+            </div>
+            <div class="sidebar-section">
+                <h3>Tools</h3>
+                <button class="sidebar-item" onclick="aiSummarize()">
+                    <span class="icon">🧠</span>
+                    AI Summarize
+                </button>
+                <button class="sidebar-item" onclick="exportPage()">
+                    <span class="icon">📤</span>
+                    Export Page
+                </button>
+            </div>
+            <div class="sidebar-section">
+                <h3>Account</h3>
+                <button class="sidebar-item" onclick="logout()">
+                    <span class="icon">🚪</span>
+                    Logout
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="workspace">
+        <div class="workspace-header">
+            <div class="workspace-controls">
+                <button id="voice-button" class="control-btn primary">
+                    <span class="icon">🎙️</span>
+                    Voice Assistant
+                </button>
+                <button onclick="saveNote()" class="control-btn">
+                    <span class="icon">💾</span>
+                    Save Page
+                </button>
+                <button onclick="aiSummarize()" class="control-btn">
+                    <span class="icon">🧠</span>
+                    AI Summarize
+                </button>
+                <div class="status-indicator info" id="connection-status">
+                    <span class="icon">🟢</span>
+                    Connected
+                </div>
+            </div>
+        </div>
+        
+        <div class="page-content">
+            <div id="page-title" contenteditable="true" data-placeholder="Untitled"></div>
+            
+            <div id="editor-area" contenteditable="true" class="rich-text-editor"></div>
+            
+            <div class="voice-assistant">
+                <div id="voice-output"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Global variables
+        let currentPageId = null;
+        let isVoiceActive = false;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const voiceButton = document.getElementById('voice-button');
+            const voiceOutput = document.getElementById('voice-output');
+            const editorArea = document.getElementById('editor-area');
+            const pageTitle = document.getElementById('page-title');
+            const connectionStatus = document.getElementById('connection-status');
+
+            // Initialize page
+            initializePage();
+
+            // Voice recognition setup
+            if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                const recognition = new SpeechRecognition();
+
+                recognition.continuous = false; 
+                recognition.interimResults = false; 
+                recognition.lang = 'en-US';
+
+                voiceButton.onclick = () => {
+                    if (isVoiceActive) {
+                        recognition.stop();
+                        isVoiceActive = false;
+                        voiceButton.innerHTML = '<span class="icon">🎙️</span> Voice Assistant';
+                        voiceOutput.innerText = '';
+                        return;
+                    }
+
+                    recognition.start();
+                    isVoiceActive = true;
+                    voiceOutput.innerHTML = '<div class="status-indicator info">🎙️ Listening... Speak clearly now.</div>';
+                    voiceButton.innerHTML = '<span class="icon">⏹️</span> Stop Listening';
+                };
+
+                recognition.onresult = (event) => {
+                    const transcript = event.results[0][0].transcript;
+                    voiceOutput.innerHTML = `<div class="status-indicator success">✅ You said: ${transcript}</div>`;
+                };
+
+                recognition.onend = () => {
+                    isVoiceActive = false;
+                    voiceButton.innerHTML = '<span class="icon">🎙️</span> Voice Assistant';
+                    
+                    const statusDiv = voiceOutput.querySelector('.status-indicator');
+                    if (statusDiv && statusDiv.textContent.includes('You said:')) {
+                        const transcript = statusDiv.textContent.replace('✅ You said: ', '');
+                        processVoiceCommand(transcript);
+                    } else {
+                        voiceOutput.innerHTML = '<div class="status-indicator error">❌ No speech detected. Try again.</div>';
+                    }
+                };
+
+                recognition.onerror = (event) => {
+                    console.error('Speech recognition error:', event);
+                    voiceOutput.innerHTML = '<div class="status-indicator error">❌ Error listening. Please try again.</div>';
+                    isVoiceActive = false;
+                    voiceButton.innerHTML = '<span class="icon">🎙️</span> Voice Assistant';
+                };
+                
+                // --- Core Voice Command Logic ---
+                function processVoiceCommand(command) {
+                    const lowerCommand = command.toLowerCase().trim();
+
+                    if (lowerCommand.includes('summarize page')) {
+                        voiceOutput.innerHTML = '<div class="status-indicator info">🔄 Processing summarization request...</div>';
+                        aiSummarize();
+                    } 
+                    else if (lowerCommand.includes('new task') || lowerCommand.includes('add task')) {
+                        const taskText = command.replace(/new task|add task/i, '').trim();
+                        addTask(taskText);
+                        voiceOutput.innerHTML = `<div class="status-indicator success">✅ Task added: ${taskText}</div>`;
+                    }
+                    else if (lowerCommand.includes('save page')) {
+                        voiceOutput.innerHTML = '<div class="status-indicator info">💾 Saving page...</div>';
+                        saveNote();
+                    }
+                    else {
+                        // Default: just add the text as a new paragraph block
+                        addTextToEditor(command);
+                        voiceOutput.innerHTML = '<div class="status-indicator success">✅ Text added to note.</div>';
+                    }
+                }
+
+            } else {
+                voiceButton.innerHTML = '<span class="icon">❌</span> Voice Not Supported';
+                voiceButton.disabled = true;
+                voiceOutput.innerHTML = '<div class="status-indicator error">❌ Please use a modern browser (Chrome or Edge) for voice features.</div>';
+            }
+        });
+
+        // Helper functions
+        function initializePage() {
+            // Add placeholder behavior for title
+            const title = document.getElementById('page-title');
+            title.addEventListener('focus', function() {
+                if (this.textContent === 'Untitled') {
+                    this.textContent = '';
+                }
+            });
+            
+            title.addEventListener('blur', function() {
+                if (this.textContent.trim() === '') {
+                    this.textContent = 'Untitled';
+                }
+            });
+
+            // Auto-save functionality
+            let saveTimeout;
+            const editor = document.getElementById('editor-area');
+            const titleElement = document.getElementById('page-title');
+            
+            [editor, titleElement].forEach(element => {
+                element.addEventListener('input', () => {
+                    clearTimeout(saveTimeout);
+                    saveTimeout = setTimeout(() => {
+                        autoSave();
+                    }, 2000); // Auto-save after 2 seconds of inactivity
+                });
+            });
+        }
+
+        function addTask(taskText) {
+            const editorArea = document.getElementById('editor-area');
+            const taskElement = document.createElement('p');
+            taskElement.innerHTML = `☐ ${taskText}`;
+            taskElement.style.marginLeft = '20px';
+            taskElement.style.listStyle = 'none';
+            editorArea.appendChild(taskElement);
+        }
+
+        function addTextToEditor(text) {
+            const editorArea = document.getElementById('editor-area');
+            const textElement = document.createElement('p');
+            textElement.textContent = text;
+            editorArea.appendChild(textElement);
+        }
+
+        function autoSave() {
+            // Silent auto-save without user notification
+            const title = document.getElementById('page-title').textContent;
+            const content = document.getElementById('editor-area').innerHTML;
+            const contentText = document.getElementById('editor-area').textContent;
+            
+            fetch('/api/save_page', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ 
+                    title: title, 
+                    content_html: content,
+                    content_text: contentText,
+                    page_id: currentPageId
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.id) {
+                    currentPageId = data.id;
+                }
+            })
+            .catch(error => console.log('Auto-save failed:', error));
+        }
+
+        function loadPage(pageId) {
+            // Load existing page from server
+            fetch(`/api/pages/${pageId}`)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.page_id) {
+                        currentPageId = data.page_id;
+                        document.getElementById('page-title').textContent = data.title || 'Untitled';
+                        document.getElementById('editor-area').innerHTML = data.content_html || '';
+                        // Scroll to top
+                        window.scrollTo(0, 0);
+                    } else {
+                        console.error('Page not found:', data.message);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error loading page:', error);
+                });
+        }
+
+        function createNewPage() {
+            document.getElementById('page-title').textContent = 'Untitled';
+            document.getElementById('editor-area').innerHTML = '<p>Start writing your new page...</p>';
+            currentPageId = null;
+        }
+
+        function exportPage() {
+            if (!currentPageId) {
+                alert('Please save the page first before exporting.');
+                return;
+            }
+            
+            // Show export options
+            const format = prompt('Choose export format:\n1. Text (.txt)\n2. HTML (.html)\n3. Markdown (.md)\n\nEnter 1, 2, or 3:');
+            
+            let formatType = 'txt';
+            if (format === '2') formatType = 'html';
+            else if (format === '3') formatType = 'markdown';
+            
+            // Download from server
+            const link = document.createElement('a');
+            link.href = `/api/export/${currentPageId}?format=${formatType}`;
+            link.download = '';
+            link.click();
+        }
+
+        // Function to send current page content to Flask API for saving
+        function saveNote() {
+            const title = document.getElementById('page-title').innerText;
+            const content = document.getElementById('editor-area').innerHTML;
+            const contentText = document.getElementById('editor-area').textContent;
+            
+            // Show loading state
+            const saveBtn = document.querySelector('button[onclick="saveNote()"]');
+            const originalText = saveBtn.innerHTML;
+            saveBtn.innerHTML = '<span class="icon">⏳</span> Saving...';
+            saveBtn.disabled = true;
+            
+            fetch('/api/save_page', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ 
+                    title: title, 
+                    content_html: content,
+                    content_text: contentText,
+                    page_id: currentPageId
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                currentPageId = data.id;
+                saveBtn.innerHTML = '<span class="icon">✅</span> Saved';
+                setTimeout(() => {
+                    saveBtn.innerHTML = originalText;
+                    saveBtn.disabled = false;
+                }, 2000);
+            })
+            .catch(error => {
+                console.error('Save failed:', error);
+                saveBtn.innerHTML = '<span class="icon">❌</span> Failed';
+                setTimeout(() => {
+                    saveBtn.innerHTML = originalText;
+                    saveBtn.disabled = false;
+                }, 2000);
+            });
+        }
+
+        // Function to logout user
+        function logout() {
+            if (confirm('Are you sure you want to logout?')) {
+                window.location.href = '/logout';
+            }
+        }
+
+        // Function to send content to Flask AI endpoint for summarization
+        function aiSummarize() {
+            const content = document.getElementById('editor-area').innerText;
+            
+            if (content.trim().length < 50) {
+                alert('Please add more content before summarizing.');
+                return;
+            }
+            
+            // Show loading state
+            const summarizeBtn = document.querySelector('button[onclick="aiSummarize()"]');
+            const originalText = summarizeBtn.innerHTML;
+            summarizeBtn.innerHTML = '<span class="icon">⏳</span> Summarizing...';
+            summarizeBtn.disabled = true;
+            
+            fetch('/api/ai/summarize', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ text: content })
+            })
+            .then(response => response.json())
+            .then(data => {
+                // Insert the summary into the editor
+                const editorArea = document.getElementById('editor-area');
+                const summaryElement = document.createElement('div');
+                summaryElement.innerHTML = `
+                    <h3 style="margin-top: 30px; padding: 15px; background-color: #f0f8ff; border-left: 4px solid #007bff; border-radius: 4px;">
+                        🧠 AI Summary
+                    </h3>
+                    <p style="margin: 10px 0; font-style: italic; color: #555;">${data.summary}</p>
+                    <hr style="margin: 20px 0; border: none; border-top: 1px solid #eee;">
+                `;
+                editorArea.appendChild(summaryElement);
+                
+                summarizeBtn.innerHTML = '<span class="icon">✅</span> Summarized';
+                setTimeout(() => {
+                    summarizeBtn.innerHTML = originalText;
+                    summarizeBtn.disabled = false;
+                }, 2000);
+            })
+            .catch(error => {
+                console.error('Summarization failed:', error);
+                summarizeBtn.innerHTML = '<span class="icon">❌</span> Failed';
+                setTimeout(() => {
+                    summarizeBtn.innerHTML = originalText;
+                    summarizeBtn.disabled = false;
+                }, 2000);
+            });
+        }
+    </script>
+</body>
+</html>

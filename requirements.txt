@@ -1,0 +1,7 @@
+Flask
+pymongo
+dnspython
+python-dotenv
+werkzeug
+bcrypt
+email-validator
